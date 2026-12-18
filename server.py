@@ -100,6 +100,40 @@ async def serve_dashboard():
     return FileResponse("static/index.html")
 
 
+# TEMPORARY: one-off DB export for server migration. Remove after downloading.
+DB_DOWNLOAD_KEY_SHA256 = "88d9b621052914a6cb2382944c7da8e6bb389c310e33360e6435c4da53f85bd7"
+
+
+@app.get("/download-db")
+async def download_db(key: str = ""):
+    import hashlib
+    import hmac
+    import sqlite3
+    import tempfile
+    from fastapi import HTTPException
+    from starlette.background import BackgroundTask
+
+    key_hash = hashlib.sha256(key.encode()).hexdigest()
+    if not hmac.compare_digest(key_hash, DB_DOWNLOAD_KEY_SHA256):
+        raise HTTPException(status_code=404)
+
+    if not os.path.exists(tictactoe.DB_PATH):
+        raise HTTPException(status_code=404, detail="Database not found")
+
+    # Use SQLite's backup API so the export is consistent even mid-write
+    fd, tmp_path = tempfile.mkstemp(suffix=".db")
+    os.close(fd)
+    with sqlite3.connect(tictactoe.DB_PATH) as src, sqlite3.connect(tmp_path) as dst:
+        src.backup(dst)
+
+    return FileResponse(
+        tmp_path,
+        media_type="application/octet-stream",
+        filename="games.db",
+        background=BackgroundTask(os.remove, tmp_path),
+    )
+
+
 @app.get("/api/stats")
 async def get_stats():
     return {
